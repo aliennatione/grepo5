@@ -1,0 +1,60 @@
+---
+# Variabili di default per la configurazione comune
+
+# Timezone
+common_config_timezone: Europe/Rome
+
+# Configurazione SSH
+common_config_ssh_user: "{{ ansible_user }}"
+common_config_ssh_port: 22
+common_config_allow_ssh_passwords: false
+common_config_ssh_permit_root_login: no
+common_config_ssh_allow_users: "{{ [common_config_ssh_user] }}"
+
+# Firewall
+common_config_firewall_allowed_ports:
+  - 22    # SSH
+  - 6443  # k3s API Server
+  - 80    # HTTP (per ACME/Let's Encrypt)
+  - 443   # HTTPS
+  - 2222  # Alternative SSH port (optional)
+
+# Aggiornamenti automatici
+common_config_auto_updates: true
+common_config_auto_reboot: true
+
+# Pacchetti comuni da installare
+common_config_packages:
+  - curl
+  - wget
+  - gnupg
+  - ca-certificates
+  - apt-transport-https
+  - software-properties-common
+  - ufw
+  - unattended-upgrades
+  - python3-apt
+  - python3-pip
+  - python3-venv
+  - dnsutils
+  - htop
+  - tmux
+  - git
+
+# Hardening del sistema
+common_config_disable_unused_services: true
+common_config_unused_services:
+  - avahi-daemon
+  - cups
+  - bluetooth
+
+# Kernel parameters per performance e sicurezza
+common_config_sysctl_params:
+  vm.swappiness: 10
+  net.ipv4.tcp_syncookies: 1
+  net.ipv4.conf.all.rp_filter: 1
+  net.ipv4.conf.default.rp_filter: 1
+  kernel.sysrq: 0
+  kernel.core_uses_pid: 1
+  fs.suid_dumpable: 0
+  net.ipv4.ip_forward: 1  # Necessario per k3s

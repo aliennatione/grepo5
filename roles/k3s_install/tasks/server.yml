@@ -1,0 +1,92 @@
+---
+- name: Check if k3s server is already installed
+  ansible.builtin.stat:
+    path: "{{ k3s_bin_path }}"
+  register: k3s_server_bin_stat
+
+- name: Install k3s server
+  vars:
+    k3s_install_url: https://get.k3s.io
+  block:
+    - name: Download k3s install script
+      ansible.builtin.get_url:
+        url: "{{ k3s_install_url }}"
+        dest: /tmp/install-k3s.sh
+        mode: '0700'
+        force: true
+
+    - name: Prepare installation flags
+      ansible.builtin.set_fact:
+        k3s_install_args: >-
+          INSTALL_K3S_VERSION="{{ k3s_version }}"
+          K3S_TOKEN="{{ k3s_token }}"
+          {% if k3s_disable_components | length > 0 %}
+          INSTALL_K3S_EXEC="--disable={{ k3s_disable_components | join(',') }}"
+          {% endif %}
+          {% if k3s_etcd_snapshot_schedule %}
+          INSTALL_K3S_EXEC+="{{ (k3s_disable_components | length > 0) | ternary(' ', '') }}--etcd-snapshot-schedule-cron={{ k3s_etcd_snapshot_schedule }}"
+          {% endif %}
+          {% if k3s_etcd_snapshot_retention %}
+          INSTALL_K3S_EXEC+="{{ (k3s_disable_components | length > 0 or k3s_etcd_snapshot_schedule) | ternary(' ', '') }}--etcd-snapshot-retention={{ k3s_etcd_snapshot_retention }}"
+          {% endif %}
+          {% if k3s_install_flags %}
+          INSTALL_K3S_EXEC+="{{ (k3s_disable_components | length > 0 or k3s_etcd_snapshot_schedule or k3s_etcd_snapshot_retention) | ternary(' ', '') }}{{ k3s_install_flags }}"
+          {% endif %}
+
+    - name: Execute k3s installation
+      ansible.builtin.shell:
+        cmd: |
+          {{ k3s_install_args }} \
+          /tmp/install-k3s.sh
+        creates: "{{ k3s_bin_path }}"
+  when: not k3s_server_bin_stat.stat.exists
+
+- name: Ensure k3s service is running and enabled
+  ansible.builtin.systemd:
+    name: k3s
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Wait for k3s API server to be ready
+  ansible.builtin.uri:
+    url: https://localhost:6443/healthz
+    validate_certs: false
+    status_code: 200
+  register: result
+  until: result.status == 200
+  retries: 30
+  delay: 10
+  when: inventory_hostname == groups['k3s_server'][0]
+
+- name: Create directory for kubeconfig on control machine
+  ansible.builtin.file:
+    path: "{{ kubeconfig_local_dir }}"
+    state: directory
+    mode: '0700'
+  delegate_to: localhost
+  run_once: true
+
+- name: Fetch kubeconfig from server
+  ansible.builtin.fetch:
+    src: /etc/rancher/k3s/k3s.yaml
+    dest: "{{ kubeconfig_local_dir }}/kubeconfig_{{ inventory_hostname }}.yaml"
+    flat: yes
+  register: fetch_kubeconfig
+  changed_when: true
+
+- name: Fix kubeconfig server address (replace localhost with real IP)
+  ansible.builtin.lineinfile:
+    path: "{{ kubeconfig_local_dir }}/kubeconfig_{{ inventory_hostname }}.yaml"
+    regexp: '^(\s*server:\s+).*'
+    line: '\1https://{{ hostvars[inventory_hostname].ansible_host }}:6443'
+    backrefs: true
+  register: fix_kubeconfig
+  changed_when: true
+
+- name: Set proper permissions on kubeconfig
+  ansible.builtin.file:
+    path: "{{ kubeconfig_local_dir }}/kubeconfig_{{ inventory_hostname }}.yaml"
+    mode: '0600'
+  delegate_to: localhost
+  run_once: true

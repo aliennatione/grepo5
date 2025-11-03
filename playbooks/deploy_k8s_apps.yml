@@ -1,0 +1,75 @@
+---
+- name: Deploy Base Components and Applications to k3s Cluster
+  hosts: localhost
+  connection: local
+  vars:
+    kubeconfig_path: "{{ playbook_dir }}/../output/kubeconfig_master.yaml"
+    manifests_base_dir: "{{ playbook_dir }}/../manifests/base"
+    manifests_apps_dir: "{{ playbook_dir }}/../manifests/apps"
+    kubectl_executable: /usr/local/bin/kubectl
+
+  tasks:
+    - name: Check if kubeconfig exists
+      ansible.builtin.stat:
+        path: "{{ kubeconfig_path }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists
+      changed_when: false
+
+    - name: Ensure kubectl is installed
+      ansible.builtin.package:
+        name: kubectl
+        state: present
+      become: true
+
+    - name: Create necessary namespaces
+      kubernetes.core.k8s:
+        state: present
+        kubeconfig: "{{ kubeconfig_path }}"
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ item }}"
+      loop:
+        - cert-manager
+        - default
+
+    - name: Apply base cluster components
+      kubernetes.core.k8s:
+        state: present
+        src: "{{ item }}"
+        kubeconfig: "{{ kubeconfig_path }}"
+        wait: true
+        wait_timeout: 300
+      loop: "{{ query('filetree', manifests_base_dir) | selectattr('path', 'match', '.*\\.yaml') | map(attribute='src') | list }}"
+      when: manifests_base_dir is directory
+      register: base_components
+      failed_when: false
+
+    - name: Wait for cert-manager pods to be ready
+      ansible.builtin.shell: |
+        kubectl --kubeconfig {{ kubeconfig_path }} wait --for=condition=ready pod -l app=cert-manager -n cert-manager --timeout=300s
+      when: "'cert-manager' in base_components.results | map(attribute='item') | join(' ')"
+
+    - name: Apply application manifests
+      kubernetes.core.k8s:
+        state: present
+        src: "{{ item }}"
+        kubeconfig: "{{ kubeconfig_path }}"
+        wait: true
+        wait_timeout: 300
+      loop: "{{ query('filetree', manifests_apps_dir) | selectattr('path', 'match', '.*\\.yaml') | map(attribute='src') | list }}"
+      when: manifests_apps_dir is directory
+      register: app_deployments
+      failed_when: false
+
+    - name: Verify deployed applications
+      ansible.builtin.shell: |
+        kubectl --kubeconfig {{ kubeconfig_path }} get pods -n default -o wide
+      register: pod_status
+      changed_when: false
+
+    - name: Display deployment status
+      ansible.builtin.debug:
+        var: pod_status.stdout_lines

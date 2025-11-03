@@ -1,0 +1,37 @@
+# Ansible output
+output/
+*.retry
+
+# Terraform
+.terraform/
+terraform.tfstate
+terraform.tfstate.*
+*.tfvars
+*.tfvars.json
+
+# Restic cache
+/var/cache/restic/
+
+# Node modules for roo-batch-runner (if added later)
+roo-batch-runner/node_modules/
+roo-batch-runner/dist/
+roo-batch-runner/output/
+
+# Local environment files
+.env
+.env.local
+*.env
+
+# Editor backup files
+*~
+*.swp
+.DS_Store
+
+# Certificate files (never commit these)
+*.pem
+*.key
+*.crt
+
+# Sensitive data
+vault/
+secrets/

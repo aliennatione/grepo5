@@ -1,0 +1,156 @@
+---
+# Fase 0: Preparazione
+- name: Ensure /etc/ansible directory exists
+  ansible.builtin.file:
+    path: /etc/ansible
+    state: directory
+    mode: '0755'
+
+# Fase 1: Aggiornamento del sistema
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Upgrade all packages
+  ansible.builtin.apt:
+    upgrade: dist
+    update_cache: true
+  register: apt_upgrade_result
+  changed_when: apt_upgrade_result.stdout != ""
+
+- name: Install common packages
+  ansible.builtin.apt:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ common_config_packages }}"
+
+- name: Remove unnecessary packages
+  ansible.builtin.apt:
+    name:
+      - exim4
+      - sendmail
+    state: absent
+    autoremove: true
+    purge: true
+
+# Fase 2: Impostazioni di base
+- name: Set timezone
+  ansible.builtin.timezone:
+    name: "{{ common_config_timezone }}"
+
+- name: Ensure NTP service is running
+  ansible.builtin.service:
+    name: systemd-timesyncd
+    state: started
+    enabled: true
+
+# Fase 3: Hardening SSH
+- name: Configure SSH daemon
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+    state: present
+  loop:
+    - { regexp: '^#?PasswordAuthentication', line: 'PasswordAuthentication {{ "yes" if common_config_allow_ssh_passwords else "no" }}' }
+    - { regexp: '^#?PermitRootLogin', line: 'PermitRootLogin {{ common_config_ssh_permit_root_login }}' }
+    - { regexp: '^#?Port', line: 'Port {{ common_config_ssh_port }}' }
+    - { regexp: '^#?AllowUsers', line: 'AllowUsers {{ common_config_ssh_allow_users | join(" ") }}' }
+    - { regexp: '^#?ClientAliveInterval', line: 'ClientAliveInterval 300' }
+    - { regexp: '^#?ClientAliveCountMax', line: 'ClientAliveCountMax 3' }
+    - { regexp: '^#?Protocol', line: 'Protocol 2' }
+    - { regexp: '^#?X11Forwarding', line: 'X11Forwarding no' }
+    - { regexp: '^#?UseDNS', line: 'UseDNS no' }
+  notify: "restart sshd"
+
+# Fase 4: Configurazione Firewall (UFW)
+- name: Reset UFW rules (ensure clean state)
+  ansible.builtin.command: ufw --force reset
+  changed_when: true
+
+- name: Deny all incoming by default
+  community.general.ufw:
+    direction: incoming
+    policy: deny
+
+- name: Allow outgoing by default
+  community.general.ufw:
+    direction: outgoing
+    policy: allow
+
+- name: Allow specific ports
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop: "{{ common_config_firewall_allowed_ports }}"
+
+- name: Enable UFW
+  community.general.ufw:
+    state: enabled
+    enabled: yes
+  notify: "reload ufw"
+
+# Fase 5: Hardening del sistema
+- name: Disable unused services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ common_config_unused_services }}"
+  when: common_config_disable_unused_services
+
+- name: Configure sysctl parameters
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_set: true
+    state: present
+    reload: true
+  loop: "{{ common_config_sysctl_params | dict2items }}"
+
+- name: Harden sudoers
+  ansible.builtin.lineinfile:
+    path: /etc/sudoers
+    regexp: '^%sudo'
+    line: '%sudo ALL=(ALL:ALL) NOPASSWD: ALL'
+    validate: 'visudo -cf %s'
+
+# Fase 6: Aggiornamenti automatici
+- name: Configure unattended-upgrades
+  ansible.builtin.template:
+    src: 50unattended-upgrades.j2
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    owner: root
+    group: root
+    mode: '0644'
+  when: common_config_auto_updates
+
+- name: Enable unattended-upgrades and auto-reboot
+  ansible.builtin.lineinfile:
+    path: /etc/apt/apt.conf.d/20auto-upgrades
+    line: "{{ item }}"
+    create: yes
+  loop:
+    - 'APT::Periodic::Update-Package-Lists "1";'
+    - 'APT::Periodic::Unattended-Upgrade "1";'
+    - 'APT::Periodic::AutocleanInterval "7";'
+    - 'Unattended-Upgrade::Automatic-Reboot "{{ "true" if common_config_auto_reboot else "false" }}";'
+    - 'Unattended-Upgrade::Automatic-Reboot-Time "03:00";'
+
+# Fase 7: Configurazione finale
+- name: Create system info file
+  ansible.builtin.copy:
+    content: |-
+      # System Configuration
+      Applied: {{ ansible_date_time.iso8601 }}
+      Hostname: {{ ansible_hostname }}
+      OS: {{ ansible_distribution }} {{ ansible_distribution_version }}
+      Ansible Role: common_config
+    dest: /etc/system-info
+    mode: '0644'
+
+- name: Reboot if required by updates
+  ansible.builtin.meta: flush_handlers
+  when: apt_upgrade_result.reboot_required and common_config_auto_reboot

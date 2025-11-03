@@ -1,0 +1,57 @@
+---
+- name: Check if k3s agent is already installed
+  ansible.builtin.stat:
+    path: "{{ k3s_bin_path }}-agent"
+  register: k3s_agent_bin_stat
+
+- name: Get k3s server IP
+  ansible.builtin.set_fact:
+    k3s_server_ip: "{{ hostvars[groups['k3s_server'][0]].ansible_host }}"
+  run_once: true
+
+- name: Install k3s agent
+  vars:
+    k3s_install_url: https://get.k3s.io
+  block:
+    - name: Download k3s install script
+      ansible.builtin.get_url:
+        url: "{{ k3s_install_url }}"
+        dest: /tmp/install-k3s-agent.sh
+        mode: '0700'
+        force: true
+
+    - name: Prepare installation flags
+      ansible.builtin.set_fact:
+        k3s_install_args: >-
+          INSTALL_K3S_VERSION="{{ k3s_version }}"
+          K3S_TOKEN="{{ k3s_token }}"
+          K3S_URL="https://{{ k3s_server_ip }}:6443"
+          {% if k3s_install_flags %}
+          INSTALL_K3S_EXEC="{{ k3s_install_flags }}"
+          {% endif %}
+
+    - name: Execute k3s agent installation
+      ansible.builtin.shell:
+        cmd: |
+          {{ k3s_install_args }} \
+          INSTALL_K3S_NAME="k3s-agent" \
+          /tmp/install-k3s-agent.sh
+        creates: "{{ k3s_bin_path }}-agent"
+  when: not k3s_agent_bin_stat.stat.exists
+
+- name: Ensure k3s-agent service is running and enabled
+  ansible.builtin.systemd:
+    name: k3s-agent
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Wait for node to register with server
+  ansible.builtin.shell: |
+    /usr/local/bin/k3s kubectl get node {{ inventory_hostname }} --kubeconfig /etc/rancher/k3s/k3s.yaml
+  register: node_check
+  until: node_check.rc == 0
+  retries: 15
+  delay: 10
+  when: inventory_hostname != groups['k3s_server'][0]
+  failed_when: node_check.rc != 0 and retry_count == 15

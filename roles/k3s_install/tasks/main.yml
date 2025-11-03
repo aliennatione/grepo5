@@ -1,0 +1,22 @@
+---
+- name: Include OS-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family | lower }}.yml"
+  ignore_errors: true
+
+- name: Include server tasks if in k3s_server group
+  ansible.builtin.include_tasks: server.yml
+  when: 
+    - inventory_hostname in groups['k3s_server']
+    - not k3s_skip_server_install | default(false)
+
+- name: Include agent tasks if in k3s_agents group
+  ansible.builtin.include_tasks: agent.yml
+  when: 
+    - inventory_hostname in groups['k3s_agents']
+    - not k3s_skip_agent_install | default(false)
+
+- name: Post-installation checks
+  ansible.builtin.include_tasks: post_install.yml
+  when: 
+    - inventory_hostname in groups['k3s_server'] or inventory_hostname in groups['k3s_agents']
+    - not k3s_skip_post_install | default(false)

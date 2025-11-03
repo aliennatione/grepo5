@@ -1,0 +1,16 @@
+---
+- name: Restart sshd
+  ansible.builtin.service:
+    name: sshd
+    state: restarted
+  listen: "restart sshd"
+
+- name: Reload ufw
+  ansible.builtin.command: ufw reload
+  changed_when: false
+  listen: "reload ufw"
+
+- name: Reboot system
+  ansible.builtin.reboot:
+    reboot_timeout: 3600
+  listen: "reboot system"

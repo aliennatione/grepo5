@@ -1,0 +1,92 @@
+---
+- name: Restore Data from Restic Backup
+  hosts: k3s_server
+  become: true
+  vars:
+    restic_repo: "{{ vault_restit_repo }}"
+    restic_password: "{{ vault_restit_password }}"
+    restore_path: /mnt/restored_data
+    snapshot_to_restore: latest
+    aws_access_key_id: "{{ vault_aws_access_key | default(omit) }}"
+    aws_secret_access_key: "{{ vault_aws_secret_access_key | default(omit) }}"
+
+  tasks:
+    - name: Create restore directory
+      ansible.builtin.file:
+        path: "{{ restore_path }}"
+        state: directory
+        owner: deployer
+        group: deployer
+        mode: '0755'
+
+    - name: Set environment variables for restic
+      ansible.builtin.set_fact:
+        restic_environment:
+          RESTIC_REPOSITORY: "{{ restic_repo }}"
+          RESTIC_PASSWORD: "{{ restic_password }}"
+          AWS_ACCESS_KEY_ID: "{{ aws_access_key_id }}"
+          AWS_SECRET_ACCESS_KEY: "{{ aws_secret_access_key }}"
+
+    - name: List available snapshots
+      ansible.builtin.command: restic snapshots --json
+      environment: "{{ restic_environment }}"
+      register: snapshots_list
+      changed_when: false
+      no_log: true
+
+    - name: Display available snapshots
+      ansible.builtin.debug:
+        var: snapshots_list.stdout
+        verbosity: 1
+
+    - name: Restore snapshot to target directory
+      ansible.builtin.command: |-
+        restic restore {{ snapshot_to_restore }}
+        --target "{{ restore_path }}"
+        --verbose
+      environment: "{{ restic_environment }}"
+      register: restore_result
+      changed_when: restore_result.rc == 0
+      no_log: true
+
+    - name: Set proper permissions on restored data
+      ansible.builtin.file:
+        path: "{{ restore_path }}"
+        owner: deployer
+        group: deployer
+        recurse: true
+        state: directory
+
+    - name: Verify restored data
+      ansible.builtin.shell: |-
+        du -sh "{{ restore_path }}"
+        find "{{ restore_path }}" -type f | wc -l
+      register: verification_result
+      changed_when: false
+
+    - name: Display restore verification results
+      ansible.builtin.debug:
+        var: verification_result.stdout_lines
+
+    - name: Document restore operation
+      ansible.builtin.copy:
+        content: |-
+          Restore Operation Log
+          =====================
+          Date: {{ ansible_date_time.iso8601 }}
+          Host: {{ inventory_hostname }}
+          Snapshot: {{ snapshot_to_restore }}
+          Restore Path: {{ restore_path }}
+          Restic Repo: {{ restic_repo }}
+        dest: "{{ restore_path }}/.restore_log"
+        mode: '0644'
+
+    - name: Warning about data consistency
+      ansible.builtin.debug:
+        msg: |-
+          ATTENZIONE: I dati sono stati ripristinati sul filesystem.
+          Per ripristinare completamente le applicazioni, devi:
+          1. Arrestare i pod che usano i PVC
+          2. Sostituire i dati nei volumi persistenti
+          3. Riavviare i pod
+        warn: true

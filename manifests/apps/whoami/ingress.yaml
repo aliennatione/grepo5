@@ -1,0 +1,25 @@
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRoute
+metadata:
+  name: whoami
+  namespace: default
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`whoami.tuo-dominio.it`)  # MODIFICA CON IL TUO DOMINIO
+      kind: Rule
+      services:
+        - name: whoami
+          port: 80
+      middlewares:
+        - name: redirect-to-https
+        - name: default-headers
+  tls:
+    secretName: whoami-tls-cert
+    domains:
+      - main: whoami.tuo-dominio.it  # MODIFICA CON IL TUO DOMINIO
+    options:
+      name: default
+    certResolver: letsencrypt-prod

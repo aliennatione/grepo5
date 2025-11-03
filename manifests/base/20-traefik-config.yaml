@@ -1,0 +1,78 @@
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-to-https
+  namespace: default
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: Middleware
+metadata:
+  name: default-headers
+  namespace: default
+spec:
+  headers:
+    sslRedirect: true
+    stsIncludeSubdomains: true
+    stsPreload: true
+    stsSeconds: 31536000
+    contentTypeNosniff: true
+    browserXssFilter: true
+    frameDeny: true
+    customFrameOptionsValue: "SAMEORIGIN"
+    referrerPolicy: "strict-origin-when-cross-origin"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traefik-config
+  namespace: kube-system
+data:
+  traefik.yaml: |-
+    global:
+      checkNewVersion: false
+      sendAnonymousUsage: false
+    serversTransport:
+      insecureSkipVerify: false
+    api:
+      dashboard: true
+      debug: false
+    log:
+      level: INFO
+      format: json
+    accessLog:
+      format: json
+    entryPoints:
+      web:
+        address: ":80"
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+      websecure:
+        address: ":443"
+        http:
+          tls:
+            certResolver: letsencrypt-prod
+    providers:
+      kubernetesIngress:
+        publishedService:
+          enabled: true
+      kubernetesCRD:
+        allowCrossNamespace: false
+        allowExternalNameServices: false
+        allowEmptyServices: false
+    certificatesResolvers:
+      letsencrypt-prod:
+        acme:
+          email: your-email@example.com  # MODIFICA CON IL TUO INDIRIZZO EMAIL
+          storage: /data/acme.json
+          httpChallenge:
+            entryPoint: web

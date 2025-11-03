@@ -1,0 +1,43 @@
+---
+- name: Common Host Configuration
+  hosts: k3s
+  become: true
+  vars_files:
+    - ../vault/secrets.yml  # Se usi un file secrets locale
+  roles:
+    - role: common_config
+      tags: ['common_config']
+
+- name: k3s Cluster Installation
+  hosts: k3s
+  become: true
+  vars:
+    k3s_version: v1.31.2+k3s1
+    k3s_token: "{{ vault_k3s_token | default('my-secret-token') }}"
+    k3s_server_ip: "{{ hostvars[groups['k3s_server'][0]].ansible_host }}"
+    kubeconfig_local_dir: "{{ playbook_dir }}/../output"
+  roles:
+    - role: k3s_install
+      tags: ['k3s_install']
+
+- name: Post-Installation Verification
+  hosts: localhost
+  connection: local
+  vars:
+    kubeconfig_path: "{{ playbook_dir }}/../output/kubeconfig_master.yaml"
+  tasks:
+    - name: Wait for kubeconfig to be available
+      ansible.builtin.wait_for:
+        path: "{{ kubeconfig_path }}"
+        timeout: 300
+        state: present
+
+    - name: Verify cluster connectivity
+      ansible.builtin.command: |
+        kubectl --kubeconfig {{ kubeconfig_path }} get nodes
+      register: cluster_status
+      changed_when: false
+
+    - name: Display cluster status
+      ansible.builtin.debug:
+        var: cluster_status.stdout_lines

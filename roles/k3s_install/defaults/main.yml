@@ -1,0 +1,32 @@
+---
+# Default variables for k3s_install role
+
+# Versione di k3s (usare versione specifica per produzione)
+k3s_version: v1.31.2+k3s1
+
+# Token di sicurezza per il cluster (deve essere lo stesso per server e agent)
+k3s_token: "{{ vault_k3s_token | default('auto-generated-by-ansible') }}"
+
+# Opzioni di installazione k3s
+k3s_install_flags: ""
+
+# Disabilita componenti integrati (es. servizio predefinito)
+# k3s_disable_components:
+#   - traefik (se vuoi usare una tua istanza di Traefik)
+#   - servicelb
+#   - metrics-server
+k3s_disable_components: []
+
+# Percorso del binario k3s
+k3s_bin_path: /usr/local/bin/k3s
+
+# Directory di lavoro
+k3s_working_dir: /var/lib/rancher/k3s
+
+# Configurazione etcd snapshot
+k3s_etcd_snapshot_schedule: "0 */12 * * *"  # Ogni 12 ore
+k3s_etcd_snapshot_retention: 5              # Mantieni ultimi 5 snapshot
+k3s_etcd_snapshot_dir: "{{ k3s_working_dir }}/server/db/snapshots"
+
+# Percorso di output per kubeconfig su macchina di controllo
+kubeconfig_local_dir: "{{ playbook_dir }}/../output"
